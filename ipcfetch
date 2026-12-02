@@ -1,0 +1,99 @@
+#!/bin/sh
+# ipcfetch - OpenIPC system information fetcher.
+#
+# A neofetch-style info block that always shows the OpenIPC logo and is fed
+# by the ipctool binary.  ipctool is universal: on ARM camera SoCs it reports
+# through the camera HAL tables, on the x86 OpenIPC-x86 target it reports through
+# the native x86 survey (see the ipctool fork).  Both emit the same top-level
+# YAML map, so this tool needs no architecture-specific code.
+#
+# Environment:
+#   IPCTOOL        ipctool binary to use (default /usr/bin/ipctool)
+#   IPCFETCH_LOGO  ASCII logo file (default /usr/share/openipc/ipcfetch/openipc.ascii)
+#   IPCFETCH_TMP   scratch directory (default /tmp)
+
+set -u
+
+IPCTOOL_BIN=${IPCTOOL:-/usr/bin/ipctool}
+IPCFETCH_LOGO=${IPCFETCH_LOGO:-/usr/share/openipc/ipcfetch/openipc.ascii}
+IPCFETCH_TMP=${IPCFETCH_TMP:-/tmp}
+
+yaml_file=$IPCFETCH_TMP/ipcfetch.yaml.$$
+
+cleanup() {
+    rm -f "$yaml_file"
+}
+trap cleanup EXIT HUP INT TERM
+
+yaml_get() {
+    # $1 = top-level YAML section, $2 = key inside it.
+    awk -v s="$1" -v k="$2" '
+        /^---/ { next }
+        /^[A-Za-z_][A-Za-z0-9_]*:$/ { cur = substr($0, 1, length($0) - 1); next }
+        {
+            line = $0
+            if (match(line, /^ */)) {
+                indent = RLENGTH
+            } else {
+                indent = 0
+            }
+            body = line
+            sub(/^ +/, "", body)
+            if (indent == 2) {
+                p = index(body, ":")
+                if (p > 0) {
+                    key = substr(body, 1, p - 1)
+                    val = substr(body, p + 1)
+                    sub(/^ +/, "", val)
+                    if (cur == s && key == k) {
+                        print val
+                        exit
+                    }
+                }
+            }
+        }
+    ' "$yaml_file"
+}
+
+if ! "$IPCTOOL_BIN" > "$yaml_file" 2>/dev/null; then
+    echo 'ipcfetch: ipctool failed' >&2
+    exit 1
+fi
+
+chip_model=$(yaml_get chip model)
+chip_vendor=$(yaml_get chip vendor)
+chip_cores=$(yaml_get chip logical_cpus)
+board_type=$(yaml_get board type)
+board_model=$(yaml_get board model)
+ram_kb=$(yaml_get ram total_kb)
+fw_version=$(yaml_get firmware version)
+fw_build=$(yaml_get firmware build_id)
+fw_sha=$(yaml_get firmware build_sha)
+usb_status=$(yaml_get usb status)
+
+[ -n "$chip_model" ] || chip_model=unknown
+[ -n "$chip_vendor" ] || chip_vendor=unknown
+[ -n "$chip_cores" ] || chip_cores=unknown
+[ -n "$board_type" ] || board_type=unknown
+[ -n "$board_model" ] || board_model=unknown
+[ -n "$ram_kb" ] || ram_kb=unknown
+[ -n "$fw_version" ] || fw_version=unknown
+[ -n "$fw_build" ] || fw_build=unknown
+[ -n "$fw_sha" ] || fw_sha=unknown
+[ -n "$usb_status" ] || usb_status=unknown
+
+if [ -r "$IPCFETCH_LOGO" ]; then
+    sed -e '/^#/d' "$IPCFETCH_LOGO"
+fi
+printf '\n'
+hostname_value=$(hostname 2>/dev/null)
+[ -n "$hostname_value" ] || hostname_value=OpenIPC
+printf '%s\n' "$hostname_value"
+printf '%s\n' '---------------------------'
+printf 'OS:       OpenIPC %s\n' "$fw_version"
+printf 'Host:     %s\n' "$hostname_value"
+printf 'Machine: %s (%s)\n' "$board_type" "$board_model"
+printf 'CPU:      %s %s (%s cores)\n' "$chip_vendor" "$chip_model" "$chip_cores"
+printf 'Memory:   %s kB\n' "$ram_kb"
+printf 'Firmware: %s (%s)\n' "$fw_build" "$fw_sha"
+printf 'USB:      %s\n' "$usb_status"

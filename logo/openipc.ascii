@@ -1,0 +1,8 @@
+#!/bin/sh
+# OpenIPC logo for ipcfetch (ASCII art).
+
+       .-------.
+      /|       |\
+     | |       | |
+      \|       |/
+       '-------'
